@@ -177,6 +177,9 @@ void setup() {
   WiFi.onEvent(on_wifi_event);
   WiFi.persistent(false);
   WiFi.setSleep(false);
+  // Before the first WiFi.mode(): once the station interface exists, a new
+  // hostname no longer reaches DHCP (the router saw "esp32-XXXXXX").
+  WiFi.setHostname(settings.hostname.c_str());
   if (settings.wifi_ssid.isEmpty()) start_ap();
   else { WiFi.mode(WIFI_STA); start_sta(); }
   webUi.begin();
