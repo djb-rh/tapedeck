@@ -14,7 +14,8 @@ M5Stack Core Basic with the M5Stack USB Module (MAX3421E) as the USB host.
   (scaled to the tape, threshold or dithered).
 - **History**: the last 25 jobs are kept on the device for reprinting from the
   web page or from the Core's own buttons; jobs made in the editor can be
-  loaded back in and edited.
+  loaded back in and edited. Pin (★) the ones you reuse: pinned jobs stay at
+  the top and never roll off.
 - **HTTP API** for other apps and scripts: JSON text jobs rendered on the
   device, or ready-made 1-bit bitmaps (PBM). `tools/tapedeck.py` is a client.
 - **Captive-portal Wi-Fi setup**, mDNS (`http://tapedeck.local/`), OTA updates.
@@ -82,7 +83,8 @@ the setup screen to see the job history.
 
 The screen shows the loaded tape as a coloured swatch with its width and
 colours, the printer state (Ready, Printing 2 of 5, Cover open ...), and a
-preview of the selected history job.
+preview of the selected history job. Pinned jobs come first ("Pinned 1 of 3"),
+then the rest newest first; a new job is selected as soon as it arrives.
 
 Holding B opens the info screen: a QR code for the label editor (or for
 joining the setup network), the address and Wi-Fi details, and the tape colour
@@ -109,15 +111,30 @@ Two cassettes of the same width and type look identical to the printer, which
 is why it asks after every cover opening. The ✕ next to a recent tape in the
 web picker forgets it.
 
+## Reprinting on a different tape
+
+Every job remembers the tape width it was laid out for. Reprinting it on
+another width:
+
+- **Wider tape loaded**: it prints at its own size, centred on the wider tape,
+  but only after you confirm. The web page asks; on the Core the footer says
+  "12 mm job on 24 mm? Press again".
+- **Narrower tape loaded**: refused, with the reason. Load the right tape, or
+  use Edit to lay the design out again for the tape that's in.
+
+The history marks jobs that don't match the loaded tape (amber: wider tape,
+red: too narrow) before you press anything.
+
 ## HTTP API
 
 | Method | Path | |
 | --- | --- | --- |
 | GET | `/api/status` | printer state, tape width / printable dots / colours, job progress |
 | POST | `/api/print` | print a job (body below); `/api/save` stores it without printing |
-| GET | `/api/jobs` | history, newest first |
+| GET | `/api/jobs` | history: pinned first, then newest first; each job has `pinned`, `made_for_mm` and `fit` (`same`, `wider`, `too_narrow`, `unknown`) |
 | GET | `/api/jobs/ID` | a job file (TDJ1) |
-| POST | `/api/jobs/ID/print` | reprint |
+| POST | `/api/jobs/ID/print` | reprint; 409 with `needs_confirm` when the loaded tape is wider (repeat with `?force=1` or `X-Force: 1`), 409 when it's narrower |
+| POST | `/api/jobs/ID/pin` | `pin=1` keeps it at the top and out of the roll-off (up to 20), `pin=0` unpins |
 | DELETE | `/api/jobs/ID` | remove from the history |
 | GET | `/api/tape` | recent cassettes (this width + type first) and colour presets |
 | POST | `/api/tape` | set the loaded cassette's colours: `preset=N`, or `tape=CODE&ink=CODE` (Brother codes) |
@@ -160,8 +177,9 @@ tools/tapedeck.py status
 tools/tapedeck.py text "136078-1015|27C512 U5" "136078-1016|27C512 U6"
 tools/tapedeck.py text --font mono --frame --copies 3 "KEEP OUT"
 tools/tapedeck.py image logo.png          # macOS: scaled to the tape with sips
-tools/tapedeck.py jobs
-tools/tapedeck.py reprint 12
+tools/tapedeck.py jobs                    # * = pinned
+tools/tapedeck.py reprint 12 [--force]    # --force: the loaded tape is wider
+tools/tapedeck.py pin 12                  # unpin 12 undoes it
 ```
 
 Set `TAPEDECK_HOST` (default `tapedeck.local`) and `TAPEDECK_KEY` as needed.

@@ -6,7 +6,7 @@
   tapedeck.py text --font mono --frame --copies 3 "KEEP OUT"
   tapedeck.py image logo.png [--threshold 50] [--invert]               # macOS: scaled to the tape with sips
   tapedeck.py pbm logo.pbm [--title logo]
-  tapedeck.py jobs | reprint ID | delete ID
+  tapedeck.py jobs | reprint ID [--force] | pin ID | unpin ID | delete ID
 
 Host: --host or $TAPEDECK_HOST (default tapedeck.local). API key: --key or
 $TAPEDECK_KEY. --save stores the job in the history without printing.
@@ -125,11 +125,19 @@ def cmd_pbm(args):
 
 def cmd_jobs(args):
     for j in req(args, "GET", "/api/jobs")["jobs"]:
-        print("#%-4d %2d label(s) x%-2d %6.1f mm  %-5s %s" % (j["id"], j["labels"], j["copies"], j["length_mm"], j["source"], j["title"]))
+        fit = {"wider": "  (wider tape loaded)", "too_narrow": "  (too wide for the loaded tape)"}.get(j.get("fit"), "")
+        print("%s#%-4d %2d label(s) x%-2d %6.1f mm  %-5s %s%s" % ("*" if j.get("pinned") else " ", j["id"], j["labels"], j["copies"],
+                                                              j["length_mm"], j["source"], j["title"], fit))
 
 def cmd_reprint(args):
-    j = req(args, "POST", "/api/jobs/%d/print" % args.id)
+    j = req(args, "POST", "/api/jobs/%d/print%s" % (args.id, "?force=1" if args.force else ""))
+    if j.get("needs_confirm"):
+        sys.exit("not printed: %s\nrun again with --force to print it anyway" % j.get("error", "?"))
     print("queued" if j.get("ok") else "error: " + j.get("error", "?"))
+
+def cmd_pin(args):
+    j = req(args, "POST", "/api/jobs/%d/pin?pin=%d" % (args.id, 1 if args.cmd == "pin" else 0))
+    print(args.cmd + "ned" if j.get("ok") else "error: " + j.get("error", "?"))
 
 def cmd_delete(args):
     j = req(args, "DELETE", "/api/jobs/%d" % args.id)
@@ -171,6 +179,11 @@ def main():
     b.set_defaults(fn=cmd_pbm)
     sub.add_parser("jobs").set_defaults(fn=cmd_jobs)
     r = sub.add_parser("reprint"); r.add_argument("id", type=int); r.set_defaults(fn=cmd_reprint)
+    r.add_argument("--force", action="store_true", help="print even though the loaded tape is wider than the job's")
+    for name in ("pin", "unpin"):
+        sub.add_parser(name, help="keep at the top of the history (never rolls off)" if name == "pin" else None) \
+           .add_argument("id", type=int)
+        sub.choices[name].set_defaults(fn=cmd_pin)
     d = sub.add_parser("delete"); d.add_argument("id", type=int); d.set_defaults(fn=cmd_delete)
     args = p.parse_args()
     args.fn(args)

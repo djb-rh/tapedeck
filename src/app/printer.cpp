@@ -39,11 +39,46 @@ PrinterSnapshot Printer::snapshot() {
 uint32_t Printer::seq() { PLock l(mu_); return snap_.seq; }
 void Printer::bump() { snap_.seq++; }
 
+String TapeFit::message() const {
+  String j = tape_mm_str(job_mm), t = tape_mm_str(tape_mm);
+  switch (kind) {
+    case TOO_NARROW: return "Made for " + j + " mm tape; the " + t + " mm tape loaded is too narrow";
+    case WIDER: return "Made for " + j + " mm tape, but " + t + " mm is loaded. It will print " + j +
+                       " mm tall, centred on the wider tape.";
+    default: return "";
+  }
+}
+
+TapeFit Printer::fit(const JobEntry& e) {
+  TapeFit r;
+  r.job_mm = e.hdr.tape_mm;
+  if (!r.job_mm) {  // API bitmaps may not say: the narrowest tape the image fits
+    for (uint8_t w : {4, 6, 9, 12, 18, 24}) {
+      const pt::TapeGeom* g = pt::tape_geom(w);
+      if (g && g->print_pins >= e.max_height) { r.job_mm = w; break; }
+    }
+  }
+  PrinterSnapshot s = snapshot();
+  if (!s.status_valid) return r;
+  const pt::TapeGeom* g = pt::tape_geom(s.st.width_mm());
+  if (!g) return r;
+  r.tape_mm = g->width_mm;
+  if (e.max_height > g->print_pins || (r.job_mm && r.tape_mm < r.job_mm)) r.kind = TapeFit::TOO_NARROW;
+  else if (r.job_mm && r.tape_mm > r.job_mm) r.kind = TapeFit::WIDER;
+  else r.kind = TapeFit::SAME;
+  return r;
+}
+
 bool Printer::enqueue(uint32_t id, String& err) {
   {
     PLock l(mu_);
     if (snap_.state == PState::NO_MODULE) { err = "USB Module not found"; return false; }
     if (snap_.state == PState::NO_PRINTER) { err = "no printer attached"; return false; }
+  }
+  JobEntry e;
+  if (jobs.find(id, e)) {
+    TapeFit f = fit(e);
+    if (f.kind == TapeFit::TOO_NARROW) { err = f.message(); return false; }
   }
   if (xQueueSend(q_, &id, 0) != pdTRUE) { err = "print queue full"; return false; }
   PLock l(mu_);
@@ -336,12 +371,9 @@ void Printer::print_job(uint32_t id) {
   if (s.st.has_error()) { set_error("Printer error: %s", s.printer_error); finish(false); return; }
   const pt::TapeGeom* g = pt::tape_geom(s.st.width_mm());
   if (!g) { set_error("Unsupported or no tape (%u mm)", s.st.width_mm()); finish(false); return; }
-  if (e.max_height > g->print_pins) {
-    set_error("Job is %u dots tall (%u mm tape); the %u mm tape loaded prints %u", e.max_height, e.hdr.tape_mm,
-              g->width_mm, g->print_pins);
-    finish(false);
-    return;
-  }
+  // Checked again here: the tape can change while a job waits in the queue.
+  TapeFit tf = fit(e);
+  if (tf.kind == TapeFit::TOO_NARROW) { set_error("%s", tf.message().c_str()); finish(false); return; }
 
   File f = LittleFS.open(JobStore::path(id), "r");
   if (!f) { set_error("Cannot open job %lu", (unsigned long)id); finish(false); return; }

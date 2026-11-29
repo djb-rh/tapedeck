@@ -41,12 +41,32 @@ struct PrinterSnapshot {
   uint32_t seq = 0;             // bumps on every visible change
 };
 
+struct JobEntry;
+
+// "3.5" for the 3.5 mm tape (reported as 4), else the width.
+inline String tape_mm_str(uint8_t w) { return w == 4 ? String("3.5") : String(w); }
+
+// How a history job fits the tape that's loaded now.
+struct TapeFit {
+  enum Kind : uint8_t {
+    UNKNOWN,     // no tape / no status yet: let the printer task decide
+    SAME,        // made for this width
+    WIDER,       // loaded tape is wider: prints centred, ask first
+    TOO_NARROW,  // loaded tape is narrower than the job: refuse
+  } kind = UNKNOWN;
+  uint8_t job_mm = 0;   // width the job was made for (inferred from its height if the file says 0)
+  uint8_t tape_mm = 0;  // width loaded
+  String message() const;
+};
+
 class Printer {
  public:
   bool begin(int cs, int intr);
   PrinterSnapshot snapshot();
-  // Queue a history job for printing. False if the queue is full or there is no printer.
+  // Queue a history job for printing. False if the queue is full, there is no
+  // printer, or the loaded tape is narrower than the job.
   bool enqueue(uint32_t job_id, String& err);
+  TapeFit fit(const JobEntry& e);
   void refresh_status() { want_status_ = true; }
   // Set (and remember) the colours of the loaded cassette type.
   bool set_colors(uint8_t tape, uint8_t ink, String& err);

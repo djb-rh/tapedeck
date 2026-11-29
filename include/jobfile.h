@@ -3,7 +3,8 @@
 //
 //   offset size
 //   0      4    magic "TDJ1"
-//   4      1    flags: bit0 auto cut, bit1 chain (hold last label), bit2 mirror
+//   4      1    flags: bit0 auto cut, bit1 chain (hold last label), bit2 mirror,
+//               bit3 pinned (set by the device: kept at the top of the history)
 //   5      1    tape width the job was laid out for, mm (0 = any)
 //   6      2    margin (feed) dots, LE
 //   8      2    copies of the whole set, LE (1..99)
@@ -27,7 +28,7 @@ constexpr uint16_t kMaxPages = 200;
 constexpr uint16_t kMaxWidth = 18000;  // 2.5 m at 180 dpi
 constexpr uint16_t kMaxHeight = 128;
 
-enum Flags : uint8_t { F_AUTOCUT = 1, F_CHAIN = 2, F_MIRROR = 4 };
+enum Flags : uint8_t { F_AUTOCUT = 1, F_CHAIN = 2, F_MIRROR = 4, F_PINNED = 8 };
 
 struct Header {
   uint8_t flags = F_AUTOCUT;

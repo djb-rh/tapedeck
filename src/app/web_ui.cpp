@@ -120,6 +120,11 @@ static void fill_job(JsonObject o, const JobEntry& e) {
   o["source"] = String(e.source);
   o["printed"] = e.printed;
   o["bytes"] = e.file_size;
+  o["pinned"] = e.pinned();
+  TapeFit f = printer.fit(e);
+  static const char* const kFit[] = {"unknown", "same", "wider", "too_narrow"};
+  o["made_for_mm"] = f.job_mm;
+  o["fit"] = kFit[f.kind];
 }
 
 static void handle_status() {
@@ -302,12 +307,44 @@ static void queue_reply(uint32_t id, bool print) {
   send_json(200, d);
 }
 
+// Reprint. A job made for narrower tape than the one loaded needs force=1
+// (or X-Force: 1); one made for wider tape is refused.
 static void handle_job_print() {
   if (!print_ok()) return;
   uint32_t id = path_id();
   JobEntry e;
   if (!jobs.find(id, e)) { send_err(404, "no such job"); return; }
+  TapeFit f = printer.fit(e);
+  const bool force = opt("Force") == "1";
+  if (f.kind == TapeFit::TOO_NARROW || (f.kind == TapeFit::WIDER && !force)) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["queued"] = false;
+    d["error"] = f.message();
+    d["fit"] = f.kind == TapeFit::WIDER ? "wider" : "too_narrow";
+    d["needs_confirm"] = f.kind == TapeFit::WIDER;
+    d["made_for_mm"] = f.job_mm;
+    d["tape_mm"] = f.tape_mm;
+    fill_job(d["job"].to<JsonObject>(), e);
+    send_json(409, d);
+    return;
+  }
   queue_reply(id, true);
+}
+
+// POST /api/jobs/ID/pin with pin=1 (default) or pin=0.
+static void handle_job_pin() {
+  if (!print_ok()) return;
+  uint32_t id = path_id();
+  const bool pin = server.arg("pin") != "0";
+  String err;
+  if (!jobs.set_pinned(id, pin, err)) { send_err(err == "no such job" ? 404 : 409, err.c_str()); return; }
+  JsonDocument d;
+  JobEntry e;
+  jobs.find(id, e);
+  d["ok"] = true;
+  fill_job(d["job"].to<JsonObject>(), e);
+  send_json(200, d);
 }
 
 static void handle_job_delete() {
@@ -491,8 +528,8 @@ static bool captive_redirect() {
 }
 
 void WebUi::begin() {
-  const char* hdrs[] = {"X-API-Key", "X-Print", "X-Title", "X-Copies", "X-Tape-MM", "X-Source"};
-  server.collectHeaders(hdrs, 6);
+  const char* hdrs[] = {"X-API-Key", "X-Print", "X-Title", "X-Copies", "X-Tape-MM", "X-Source", "X-Force"};
+  server.collectHeaders(hdrs, 7);
   server.on("/", HTTP_GET, []() { if (captive_redirect()) return; send_asset("text/html", WEB_INDEX_HTML, WEB_INDEX_HTML_LEN); });
   server.on("/setup", HTTP_GET, []() { send_asset("text/html", WEB_SETUP_HTML, WEB_SETUP_HTML_LEN); });
   server.on("/api/status", HTTP_GET, handle_status);
@@ -503,6 +540,7 @@ void WebUi::begin() {
   server.on(UriBraces("/api/jobs/{}"), HTTP_GET, handle_job_get);
   server.on(UriBraces("/api/jobs/{}"), HTTP_DELETE, handle_job_delete);
   server.on(UriBraces("/api/jobs/{}/print"), HTTP_POST, handle_job_print);
+  server.on(UriBraces("/api/jobs/{}/pin"), HTTP_POST, handle_job_pin);
   server.on("/api/print", HTTP_POST, handle_print_done, handle_print_raw);
   server.on("/api/save", HTTP_POST, handle_print_done, handle_print_raw);
   server.on("/api/print", HTTP_OPTIONS, []() {

@@ -63,13 +63,22 @@ void JobStore::load_index() {
     list_[n_++] = e;
     if (id >= next_id_) next_id_ = id + 1;
   }
+  sort_locked();
+}
+
+// Pinned first, then newest first within each group.
+void JobStore::sort_locked() {
+  auto before = [](const JobEntry& a, const JobEntry& b) {
+    if (a.pinned() != b.pinned()) return a.pinned();
+    return a.id > b.id;
+  };
   for (int i = 1; i < n_; ++i)
-    for (int j = i; j > 0 && list_[j].id > list_[j - 1].id; --j) std::swap(list_[j], list_[j - 1]);
+    for (int j = i; j > 0 && before(list_[j], list_[j - 1]); --j) std::swap(list_[j], list_[j - 1]);
 }
 
 bool JobStore::begin() {
   mu_ = xSemaphoreCreateRecursiveMutex();
-  cap_ = 51;
+  cap_ = 50 + kMaxPinned + 1;  // history_max is at most 50
   list_ = new JobEntry[cap_];
   if (!LittleFS.exists("/hist")) LittleFS.mkdir("/hist");
   if (!LittleFS.exists("/spool")) LittleFS.mkdir("/spool");
@@ -80,10 +89,14 @@ bool JobStore::begin() {
   return true;
 }
 
+// Unpinned jobs sit at the end of the list, oldest last.
 void JobStore::prune_locked() {
-  while (n_ > settings.history_max) {
+  int unpinned = 0;
+  for (int i = 0; i < n_; ++i) if (!list_[i].pinned()) ++unpinned;
+  while (unpinned > settings.history_max && n_ && !list_[n_ - 1].pinned()) {
     LittleFS.remove(path(list_[n_ - 1].id));
     --n_;
+    --unpinned;
   }
 }
 
@@ -93,9 +106,15 @@ uint32_t JobStore::add(const char* tmp, const char* source, String& err) {
   Lock l(mu_);
   e.id = next_id_++;
   strlcpy(e.source, source, sizeof e.source);
+  // Stamp the creation time, and drop a pinned flag that came with the upload
+  // (pins are set here, never by the uploader).
+  bool rewrite = e.hdr.flags & tdj::F_PINNED;
+  e.hdr.flags &= ~tdj::F_PINNED;
   if (!e.hdr.created && time(nullptr) > 1600000000) {
-    // stamp the creation time into the file
     e.hdr.created = (uint32_t)time(nullptr);
+    rewrite = true;
+  }
+  if (rewrite) {
     File f = LittleFS.open(tmp, "r+");
     if (f) {
       uint8_t h[tdj::kHeaderSize];
@@ -108,16 +127,60 @@ uint32_t JobStore::add(const char* tmp, const char* source, String& err) {
   String dst = path(e.id);
   LittleFS.remove(dst);
   if (!LittleFS.rename(tmp, dst)) { err = "rename failed (flash full?)"; LittleFS.remove(tmp); return 0; }
-  // make room, then insert at the front
-  while (n_ >= cap_) { LittleFS.remove(path(list_[n_ - 1].id)); --n_; }
-  for (int i = n_; i > 0; --i) list_[i] = list_[i - 1];
-  list_[0] = e;
-  ++n_;
+  // make room (the oldest unpinned job goes), then insert and re-sort
+  while (n_ >= cap_ && n_ && !list_[n_ - 1].pinned()) { LittleFS.remove(path(list_[n_ - 1].id)); --n_; }
+  if (n_ >= cap_) { err = "history full"; LittleFS.remove(dst); return 0; }
+  list_[n_++] = e;
+  sort_locked();
   prune_locked();
   return e.id;
 }
 
 int JobStore::count() { Lock l(mu_); return n_; }
+
+int JobStore::index_of(uint32_t id) {
+  Lock l(mu_);
+  for (int i = 0; i < n_; ++i) if (list_[i].id == id) return i;
+  return -1;
+}
+
+uint32_t JobStore::newest_id() {
+  Lock l(mu_);
+  uint32_t m = 0;
+  for (int i = 0; i < n_; ++i) if (list_[i].id > m) m = list_[i].id;
+  return m;
+}
+
+int JobStore::pinned_count() {
+  Lock l(mu_);
+  int k = 0;
+  for (int i = 0; i < n_; ++i) if (list_[i].pinned()) ++k;
+  return k;
+}
+
+bool JobStore::set_pinned(uint32_t id, bool pin, String& err) {
+  Lock l(mu_);
+  int i = 0;
+  while (i < n_ && list_[i].id != id) ++i;
+  if (i == n_) { err = "no such job"; return false; }
+  JobEntry& e = list_[i];
+  if (e.pinned() == pin) return true;
+  if (pin && pinned_count() >= kMaxPinned) { err = "at most " + String(kMaxPinned) + " pinned jobs; unpin one first"; return false; }
+  tdj::Header h = e.hdr;
+  if (pin) h.flags |= tdj::F_PINNED; else h.flags &= ~tdj::F_PINNED;
+  File f = LittleFS.open(path(id), "r+");
+  if (!f) { err = "cannot open job file"; return false; }
+  uint8_t b[tdj::kHeaderSize];
+  tdj::write_header(h, b);
+  bool ok = f.seek(0) && f.write(b, sizeof b) == sizeof b;
+  f.close();
+  if (!ok) { err = "cannot rewrite job file"; return false; }
+  e.hdr = h;
+  sort_locked();
+  // No prune here: an old job that was just unpinned stays until the next
+  // new job pushes it off, rather than vanishing under the user's click.
+  return true;
+}
 
 bool JobStore::at(int i, JobEntry& out) {
   Lock l(mu_);

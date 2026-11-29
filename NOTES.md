@@ -86,6 +86,22 @@ time from LittleFS (the Core Basic has no PSRAM; nothing holds a whole label in
 RAM). The editor appends `SRC1` + length + its design JSON after the pages so
 "Edit" in the history can restore the design; the device ignores trailing data.
 
+## History order, pins and tape fit
+
+`JobStore` keeps pinned jobs first, then newest first, and prunes only
+unpinned ones (to `history_max`; up to 20 more can be pinned). The pin is
+flag bit 3 in the job file's header, so it survives a reboot; `add()` clears
+it on uploads. Unpinning doesn't prune: the job rolls off with the next new
+job. The Core's selection follows the job id, not the list index.
+
+`Printer::fit()` compares the job's `tape_mm` (or, when 0, the narrowest tape
+its height fits) with the loaded width. `enqueue()` refuses a job made for
+wider tape than the one loaded, and `print_job()` checks again because the
+tape can change while a job is queued. A job made for narrower tape prints
+centred (`encode_job` centres short images); only the reprint paths (web,
+API, Core) ask first. `/api/print` uploads don't, because API bitmaps often
+leave `tape_mm` at 0 and are meant for the loaded tape.
+
 ## The WebServer and raw bodies
 
 Arduino's WebServer never parses the query string of a raw (non-form) POST,

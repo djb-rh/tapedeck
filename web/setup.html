@@ -53,7 +53,7 @@ pre{white-space:pre-wrap;font-size:12px;background:var(--chip);padding:8px;borde
   <h2>Printing</h2>
   <div class="grid">
     <div><label for="margin">Margin each side of a label, mm (2 minimum)</label><input id="margin" type="number" min="2" max="25" step="0.5"></div>
-    <div><label for="histmax">Jobs kept for reprint</label><input id="histmax" type="number" min="1" max="50"></div>
+    <div><label for="histmax">Jobs kept for reprint (pinned ones are extra)</label><input id="histmax" type="number" min="1" max="50"></div>
   </div>
   <label class="ck"><input type="checkbox" id="chain"> Always hold the last label in the printer (chain printing)</label>
   <div class="small">Holding the last label skips the ~20 mm leader on the next job, but that label stays inside until something else prints.</div>

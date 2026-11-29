@@ -228,15 +228,33 @@ static void draw_preview(const JobEntry& e, int x0, int y0, int pw, int ph, uint
   c.deleteSprite();
 }
 
+void Display::select_index(int i) {
+  JobEntry e;
+  if (jobs.at(i, e)) { sel_ = i; sel_id_ = e.id; }
+}
+
 void Display::draw_job(bool force) {
+  // A new job (from the web, the API or the console) is shown at once;
+  // otherwise the selection stays on its job when pins reorder the list.
+  uint32_t newest = jobs.newest_id();
+  if (newest != last_newest_) {
+    last_newest_ = newest;
+    int i = jobs.index_of(newest);
+    if (i >= 0) select_index(i);
+  } else if (sel_id_) {
+    int i = jobs.index_of(sel_id_);
+    if (i >= 0) sel_ = i;
+  }
   int n = jobs.count();
   if (sel_ >= n) sel_ = n ? n - 1 : 0;
   JobEntry e;
   bool have = jobs.at(sel_, e);
   PrinterSnapshot s = printer.snapshot();
   uint8_t tc = s.status_valid ? s.tape_color : 0x01, ic = s.status_valid ? s.ink_color : 0x08;
-  // signature: selection, job, count, printed count, tape colours, time bucket
+  TapeFit fit = have ? printer.fit(e) : TapeFit();
+  // signature: selection, job, count, printed count, pin, fit, tape colours, time bucket
   uint32_t sig = (have ? e.id * 2654435761u : 1) ^ (n << 24) ^ (sel_ << 16) ^ (e.printed << 8) ^ (tc << 4) ^ ic ^
+                 ((uint32_t)e.hdr.flags << 20) ^ ((uint32_t)fit.kind << 28) ^ ((uint32_t)fit.tape_mm << 12) ^
                  (uint32_t)(time(nullptr) / 60);
   if (!force && sig == last_job_sig_) return;
   last_job_sig_ = sig;
@@ -258,8 +276,15 @@ void Display::draw_job(bool force) {
     return;
   }
   char hdr[48];
-  snprintf(hdr, sizeof hdr, "Job %d of %d", sel_ + 1, n);
+  const int np = jobs.pinned_count();
+  if (e.pinned()) {
+    snprintf(hdr, sizeof hdr, "Pinned %d of %d", sel_ + 1, np);
+    d.setTextColor(rgb(C_ACCENT));
+  } else {
+    snprintf(hdr, sizeof hdr, "Job %d of %d", sel_ - np + 1, n - np);
+  }
   d.drawString(hdr, 8, JOB_Y + 4);
+  d.setTextColor(rgb(C_DIM));
   d.setTextDatum(top_right);
   String meta = "#" + String(e.id);
   String a = ago(e.hdr.created);
@@ -276,9 +301,12 @@ void Display::draw_job(bool force) {
   d.setTextColor(rgb(C_DIM));
   char info[96];
   float mm = e.total_cols * 25.4f / pt::kDpi;
-  snprintf(info, sizeof info, "%u label%s%s, %.0f mm, for %u mm tape%s", e.hdr.pages, e.hdr.pages == 1 ? "" : "s",
-           e.hdr.copies > 1 ? (String(" x") + e.hdr.copies).c_str() : "", mm, e.hdr.tape_mm,
+  snprintf(info, sizeof info, "%u label%s%s, %.0f mm, for %s mm tape%s", e.hdr.pages, e.hdr.pages == 1 ? "" : "s",
+           e.hdr.copies > 1 ? (String(" x") + e.hdr.copies).c_str() : "", mm, tape_mm_str(fit.job_mm).c_str(),
            e.printed ? (", printed " + String(e.printed) + "x").c_str() : "");
+  // A job made for another tape width is flagged before anyone presses Print.
+  if (fit.kind == TapeFit::TOO_NARROW) d.setTextColor(rgb(C_ERR));
+  else if (fit.kind == TapeFit::WIDER) d.setTextColor(rgb(C_WARN));
   d.drawString(info, 8, JOB_Y + 98);
 }
 
@@ -288,7 +316,7 @@ void Display::draw_footer(bool force) {
   String f;
   uint32_t now = millis();
   if (toast_until_ && now < toast_until_) f = "!" + toast_;
-  else if (confirm_until_ && now < confirm_until_) f = "?Press again to print";
+  else if (confirm_until_ && now < confirm_until_) f = "?" + confirm_msg_;
   else f = "Newer|Print|Older";
   if (!force && f == last_footer_) return;
   last_footer_ = f;
@@ -522,15 +550,29 @@ void Display::press(int btn, bool hold) {
   int n = jobs.count();
   if (btn == 0) {
     if (hold) { printer.refresh_status(); toast_ = "Refreshing printer status"; toast_until_ = millis() + 1500; return; }
-    if (sel_ > 0) --sel_;
+    if (sel_ > 0) select_index(sel_ - 1);
     confirm_until_ = 0;
   } else if (btn == 2) {
-    if (hold) sel_ = 0;
-    else if (sel_ + 1 < n) ++sel_;
+    if (hold) { int i = jobs.index_of(jobs.newest_id()); if (i >= 0) select_index(i); }
+    else if (sel_ + 1 < n) select_index(sel_ + 1);
     confirm_until_ = 0;
   } else if (btn == 1) {
-    if (confirm_until_ && millis() < confirm_until_) { confirm_until_ = 0; do_print(); }
-    else if (sel_id_) confirm_until_ = millis() + 3000;
+    if (confirm_until_ && millis() < confirm_until_) { confirm_until_ = 0; do_print(); return; }
+    JobEntry e;
+    if (!sel_id_ || !jobs.find(sel_id_, e)) return;
+    TapeFit f = printer.fit(e);
+    if (f.kind == TapeFit::TOO_NARROW) {
+      toast_ = "Needs " + tape_mm_str(f.job_mm) + " mm tape, " + tape_mm_str(f.tape_mm) + " mm loaded";
+      toast_until_ = millis() + 3500;
+      return;
+    }
+    if (f.kind == TapeFit::WIDER) {
+      confirm_msg_ = tape_mm_str(f.job_mm) + " mm job on " + tape_mm_str(f.tape_mm) + " mm? Press again";
+      confirm_until_ = millis() + 4000;
+    } else {
+      confirm_msg_ = "Press again to print";
+      confirm_until_ = millis() + 3000;
+    }
   }
 }
 

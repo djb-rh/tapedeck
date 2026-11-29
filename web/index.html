@@ -60,7 +60,12 @@ button.danger:hover{color:var(--err);border-color:var(--err)}
 aside .card{padding:12px;margin-bottom:12px}
 aside h2{font-size:14px;margin:0 0 8px}
 .job{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;padding:9px 0;border-top:1px solid var(--line)}
-.job:first-of-type{border-top:0;padding-top:0}
+.job.first{border-top:0;padding-top:0}
+.hsub{font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--dim);margin:10px 0 6px}
+.hsub:first-child{margin-top:0}
+button.pin{font-size:15px;line-height:1;padding:3px 7px}
+button.pin.on{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,var(--line))}
+.fitw{color:var(--warn)}.fitn{color:var(--err)}
 .job .th{grid-column:1/3;overflow:hidden}
 .job canvas{max-width:100%;image-rendering:pixelated;border-radius:2px;box-shadow:0 1px 2px rgba(0,0,0,.3)}
 .job .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -566,19 +571,40 @@ async function loadHistory() {
   const box = $("hist");
   box.textContent = "";
   if (!list.length) { box.append(el("span", {class: "small"}, "No jobs yet.")); return; }
+  // The device lists pinned jobs first; they never roll off the history.
+  const anyPinned = list.some(j => j.pinned);
+  let group = null;
   for (const j of list) {
+    if (anyPinned && group !== j.pinned) {
+      group = j.pinned;
+      box.append(el("div", {class: "hsub"}, j.pinned ? "★ Pinned" : "Recent"));
+    }
+    const first = !box.lastElementChild || box.lastElementChild.classList.contains("hsub");
     const cv = el("canvas");
     const when = j.created ? new Date(j.created * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) : "";
-    box.append(el("div", {class: "job"},
+    const mm = w => w === 4 ? "3.5" : w;
+    const made = j.made_for_mm || j.tape_mm;
+    const info = el("div", {class: "small", style: "grid-column:1/3"},
+      `#${j.id} · ${j.labels} label${j.labels > 1 ? "s" : ""}${j.copies > 1 ? " ×" + j.copies : ""} · ${j.length_mm} mm · for ${made ? mm(made) : "?"} mm${when ? " · " + when : ""}`);
+    if (j.fit === "wider") info.append(" · ", el("span", {class: "fitw", title: "It prints at its own size, centred on the wider tape. Reprint asks first."}, "wider tape loaded"));
+    if (j.fit === "too_narrow") info.append(" · ", el("span", {class: "fitn", title: "Load tape at least as wide as the job was made for, or Edit it to lay it out for this tape."}, "too wide for this tape"));
+    box.append(el("div", {class: "job" + (first ? " first" : "")},
       el("div", {class: "t", title: j.title}, j.title || "(untitled)"),
       el("div", {class: "b"},
-        el("button", {class: "icon", title: "Print again", onclick: () => reprint(j.id)}, "Reprint"),
+        el("button", {class: "icon pin" + (j.pinned ? " on" : ""), title: j.pinned ? "Unpin (it then rolls off with the other old jobs)" : "Pin to the top (pinned jobs never roll off)", onclick: () => pinJob(j.id, !j.pinned)}, j.pinned ? "★" : "☆"),
+        el("button", {class: "icon", title: j.fit === "too_narrow" ? "Too wide for the loaded tape" : "Print again", onclick: () => reprint(j.id)}, "Reprint"),
         el("button", {class: "icon", title: "Load into the editor", onclick: () => editJob(j.id)}, "Edit"),
-        el("button", {class: "icon danger", title: "Delete from history", onclick: () => delJob(j.id)}, "✕")),
-      el("div", {class: "small", style: "grid-column:1/3"}, `#${j.id} · ${j.labels} label${j.labels > 1 ? "s" : ""}${j.copies > 1 ? " ×" + j.copies : ""} · ${j.length_mm} mm · for ${j.tape_mm || "?"} mm${when ? " · " + when : ""}`),
+        el("button", {class: "icon danger", title: "Delete from history", onclick: () => delJob(j.id, j.pinned)}, "✕")),
+      info,
       el("div", {class: "th"}, cv)));
     thumb(j.id, cv);
   }
+}
+async function pinJob(id, pin) {
+  const r = await fetch(`/api/jobs/${id}/pin?pin=${pin ? 1 : 0}`, {method: "POST"});
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) toast("Could not " + (pin ? "pin" : "unpin") + ": " + (j.error || r.statusText), 5000);
+  loadHistory();
 }
 function fetchJob(id) {
   if (!jobCache[id]) jobCache[id] = fetch(`/api/jobs/${id}`).then(r => r.arrayBuffer()).then(decodeJob).catch(() => null);
@@ -590,13 +616,18 @@ async function thumb(id, cv) {
   const {H} = paint(cv, job.pages, 6);
   cv.style.height = Math.min(44, H * 0.6) + "px";
 }
-async function reprint(id) {
-  const r = await fetch(`/api/jobs/${id}/print`, {method: "POST"});
+async function reprint(id, force) {
+  const r = await fetch(`/api/jobs/${id}/print${force ? "?force=1" : ""}`, {method: "POST"});
   const j = await r.json().catch(() => ({}));
-  toast(j.ok ? `Reprinting job #${id}` : "Reprint failed: " + (j.error || r.statusText), j.ok ? 2500 : 6000);
+  if (j.needs_confirm && !force) {
+    // made for narrower tape than the one loaded: the device asks first
+    if (confirm(`Job #${id}: ${j.error}\n\nPrint it anyway?`)) return reprint(id, true);
+    return;
+  }
+  toast(j.ok ? `Reprinting job #${id}` : "Can't reprint: " + (j.error || r.statusText), j.ok ? 2500 : 7000);
 }
-async function delJob(id) {
-  if (!confirm(`Delete job #${id} from the history?`)) return;
+async function delJob(id, pinned) {
+  if (!confirm(`Delete ${pinned ? "pinned " : ""}job #${id} from the history?`)) return;
   await fetch(`/api/jobs/${id}`, {method: "DELETE"});
   delete jobCache[id];
   loadHistory();
@@ -667,7 +698,9 @@ curl -X POST http://${h}/api/print -H 'Content-Type: application/json' \\
 curl -X POST http://${h}/api/print -H 'X-Title: logo' --data-binary @logo.pbm
 
 curl http://${h}/api/status      # printer, tape width + colours, job progress
-curl http://${h}/api/jobs        # history; POST /api/jobs/ID/print reprints`;
+curl http://${h}/api/jobs        # history, pinned jobs first
+curl -X POST http://${h}/api/jobs/ID/print        # reprint (add ?force=1 if the loaded tape is wider)
+curl -X POST "http://${h}/api/jobs/ID/pin?pin=1"  # pin (never rolls off); pin=0 unpins`;
   $("apidlg").showModal();
 };
 $("apiclose").onclick = () => $("apidlg").close();

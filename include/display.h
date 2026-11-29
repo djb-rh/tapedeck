@@ -24,6 +24,7 @@ class Display {
   void draw_setup(bool force);
   void handle_buttons();
   void do_print();
+  void select_index(int i);
   void open_info();
   void close_info(bool save);
   void draw_info();
@@ -31,8 +32,10 @@ class Display {
 
   bool lit_ = true;
   uint32_t last_activity_ms_ = 0;
-  int sel_ = 0;                 // history index shown, 0 = newest
-  uint32_t sel_id_ = 0;
+  int sel_ = 0;                 // history index shown (pinned jobs first)
+  uint32_t sel_id_ = 0;         // job shown; the selection follows it when the list reorders
+  uint32_t last_newest_ = 0;    // newest job id seen: a new job gets selected
+  String confirm_msg_;          // footer text while waiting for the second B press
   uint32_t last_seq_ = 0xFFFFFFFF;
   uint32_t last_job_sig_ = 0;
   String last_header_;
