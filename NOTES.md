@@ -28,6 +28,11 @@ Read this before changing the USB code or the job format.
   "printing completed" (type 0x01) per page. A label takes ~7 s.
 - It flow-controls with NAKs while it prints, so a 512-byte write can block for
   a whole page time (the code allows 30 s).
+- The margin (`ESC i d`, 2 mm minimum) is blank tape the printer adds to
+  every label, once per label: a 34 mm printed area came out about 36 mm
+  with the 2 mm margin (2026-11-29). So a fixed `length_mm` (editor and JSON
+  jobs) is the cut piece: the printed area is the length minus the margin.
+  Not yet measured: whether that feed sits at one end or is split.
 - ~20 mm leader is cut off at the start of every job (cutter-to-head
   distance). No trailing pad: an early 79-dot label seemed to get ~8 mm of
   extra tape, but later short labels came out cut right at their end.

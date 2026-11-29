@@ -151,7 +151,8 @@ curl -X POST http://tapedeck.local/api/print -H 'Content-Type: application/json'
 
 Per label (or at the top level as defaults): `text` (or `lines`), `font`
 (`bold` default, `sans`, `mono`, `serif`), `size` (line height in dots; default
-fits the tape), `align` (`left`, `center`, `right`), `length_mm`, `pad_mm`,
+fits the tape), `align` (`left`, `center`, `right`), `length_mm` (the cut
+label, including the printer's feed), `pad_mm`,
 `frame`, `invert`, `copies`. Top level: `title`, `copies` (whole set),
 `margin_mm`, `chain`, `print` (false = store only).
 

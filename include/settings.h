@@ -9,7 +9,7 @@ struct Settings {
   String api_key;                     // empty = API open on the LAN; else X-API-Key header or ?key=
   String tz = "EST5EDT,M3.2.0,M11.1.0";
   String ntp = "pool.ntp.org";
-  uint8_t margin_mm10 = 20;           // feed before/after each label, tenths of a mm (Brother min 2.0 mm)
+  uint8_t margin_mm10 = 20;           // blank feed added to each label (measured: once per label, not per end), tenths of a mm (Brother min 2.0 mm)
   bool chain = false;                 // hold the last label in the printer (saves the next job's leader)
   uint8_t history_max = 25;
   uint16_t disp_timeout_s = 600;      // backlight off after this long idle; 0 = never

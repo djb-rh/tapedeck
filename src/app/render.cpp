@@ -5,6 +5,7 @@
 #include <vector>
 #include "jobfile.h"
 #include "ptouch.h"
+#include "settings.h"
 
 namespace render {
 
@@ -106,14 +107,16 @@ static bool write_page(File& f, M5Canvas& c, int w, int h) {
   return true;
 }
 
-static bool render_label(const LabelSpec& s, int H, File& f, String& err) {
+// feed_dots: blank tape the printer adds to every label (the job margin).
+// A fixed length_mm is the cut piece, so the printed part is that much shorter.
+static bool render_label(const LabelSpec& s, int H, int feed_dots, File& f, String& err) {
   String lines[12];
   int n = split_lines(s.text, lines, 12);
   if (n == 0) { n = 1; lines[0] = ""; }
   const int pad = (int)(s.pad_mm * pt::kDpi / 25.4f + 0.5f);
   const int frame_w = s.frame ? 3 : 0;
   const int inner_h = H - 2 * (frame_w ? frame_w + 2 : 0);
-  const int fixed_w = s.length_mm > 0 ? (int)(s.length_mm * pt::kDpi / 25.4f + 0.5f) : 0;
+  const int fixed_w = s.length_mm > 0 ? std::max(8, (int)(s.length_mm * pt::kDpi / 25.4f + 0.5f) - feed_dots) : 0;
 
   M5Canvas c;
   c.setColorDepth(1);
@@ -200,6 +203,8 @@ bool text_job(const char* json, size_t len, int H, int tape_mm, const char* out_
   h.pages = pages;
   float margin = root["margin_mm"] | 2.0f;
   h.margin_dots = (uint16_t)(margin * pt::kDpi / 25.4f + 0.5f);
+  // The printer task never feeds less than the Setup margin.
+  const int feed = std::max<int>(h.margin_dots, settings.margin_mm10 * pt::kDpi / 254);
   if (root["chain"] | false) h.flags |= tdj::F_CHAIN;
   String title = root["title"] | "";
   if (!title.length()) {
@@ -215,7 +220,7 @@ bool text_job(const char* json, size_t len, int H, int tape_mm, const char* out_
   tdj::write_header(h, hb);
   f.write(hb, sizeof hb);
   for (auto& s : specs) {
-    if (!render_label(s, H, f, err)) { f.close(); LittleFS.remove(out_path); return false; }
+    if (!render_label(s, H, feed, f, err)) { f.close(); LittleFS.remove(out_path); return false; }
   }
   f.close();
   return true;

@@ -206,7 +206,9 @@ function renderLabel(l) {
   const g = c.getContext("2d", {willReadFrequently: true});
   const fontStr = px => `${l.italic ? "italic " : ""}${l.bold ? "700 " : "400 "}${px}px ${l.font}`;
   const avail = H - 2 * inset - 2;
-  const fixedW = l.length_mm > 0 ? mm2dots(l.length_mm) : 0;
+  // "Length" is the cut piece: the printer feeds marginMM() of blank tape
+  // per label on top of the printed area, so print that much less.
+  const fixedW = l.length_mm > 0 ? Math.max(8, mm2dots(l.length_mm - marginMM())) : 0;
   const hasText = lines.some(s => s.trim().length);
   const imgW = l.img ? Math.max(1, Math.round(l.img.width * (avail / l.img.height))) : 0;
   const gapImg = l.img && hasText ? Math.max(4, pad) : 0;
@@ -364,7 +366,7 @@ function buildCard(l, i) {
     seg([["i", "I", "Italic"]], l.italic ? "i" : "", redraw(() => l.italic = !l.italic)),
     seg([["left", "Left"], ["center", "Centre"], ["right", "Right"]], l.align, redraw(v => l.align = v)),
     el("span", {class: "small"}, "Size"), numIn(l.size, 0, 400, 1, v => l.size = v, "Text height in dots; 0 = as big as fits"),
-    el("span", {class: "small"}, "Length mm"), numIn(l.length_mm, 0, 2000, 1, v => l.length_mm = v, "Fixed label length; 0 = fit the text"));
+    el("span", {class: "small"}, "Length mm"), numIn(l.length_mm, 0, 2000, 1, v => l.length_mm = v, "Fixed length of the cut label; 0 = fit the text"));
   const f = el("input", {type: "file", accept: "image/*", style: "display:none", onchange: e => {
     const file = e.target.files[0]; if (!file) return;
     const rd = new FileReader(); rd.onload = () => loadImage(l, rd.result); rd.readAsDataURL(file);
@@ -397,7 +399,8 @@ function buildCard(l, i) {
     cv.style.width = Math.round(W * scale) + "px";
     cv.style.height = Math.round(H * scale) + "px";
     meta.textContent = "";
-    meta.append(el("span", {}, `${dots2mm(bm.w).toFixed(1)} mm long${l.copies > 1 ? ` × ${l.copies}` : ""}`),
+    meta.append(el("span", {title: `Cut length: ${dots2mm(bm.w).toFixed(1)} mm printed + the printer's ${marginMM()} mm feed`},
+                   `${(dots2mm(bm.w) + marginMM()).toFixed(1)} mm long${l.copies > 1 ? ` × ${l.copies}` : ""}`),
                 el("span", {}, `${bm.w} × ${bm.h} dots${hasText(l) && !l.size ? ` · text ${bm.size} dots` : ""}`));
     estimate();
     save();
@@ -430,7 +433,7 @@ function estimate() {
   for (const l of labels) {
     if (!l._bm) continue;
     n += l.copies;
-    mm += l.copies * (dots2mm(l._bm.w) + 2 * marginMM());
+    mm += l.copies * (dots2mm(l._bm.w) + marginMM());  // the feed is added once per label
   }
   const copies = Math.max(1, +$("copies").value || 1);
   n *= copies; mm *= copies;
