@@ -532,6 +532,11 @@ void WebUi::begin() {
   server.collectHeaders(hdrs, 7);
   server.on("/", HTTP_GET, []() { if (captive_redirect()) return; send_asset("text/html", WEB_INDEX_HTML, WEB_INDEX_HTML_LEN); });
   server.on("/setup", HTTP_GET, []() { send_asset("text/html", WEB_SETUP_HTML, WEB_SETUP_HTML_LEN); });
+  // Tab icon (SVG for most browsers, PNG for Safari and /favicon.ico requests) and the iPhone home-screen icon.
+  server.on("/favicon.svg", HTTP_GET, []() { send_asset("image/svg+xml", WEB_FAVICON_SVG, WEB_FAVICON_SVG_LEN); });
+  server.on("/favicon.png", HTTP_GET, []() { send_asset("image/png", WEB_FAVICON_PNG, WEB_FAVICON_PNG_LEN); });
+  server.on("/favicon.ico", HTTP_GET, []() { send_asset("image/png", WEB_FAVICON_PNG, WEB_FAVICON_PNG_LEN); });
+  server.on("/apple-touch-icon.png", HTTP_GET, []() { send_asset("image/png", WEB_APPLE_TOUCH_ICON_PNG, WEB_APPLE_TOUCH_ICON_PNG_LEN); });
   server.on("/api/status", HTTP_GET, handle_status);
   server.on("/api/jobs", HTTP_GET, handle_jobs);
   server.on("/api/tape", HTTP_GET, handle_tape_get);

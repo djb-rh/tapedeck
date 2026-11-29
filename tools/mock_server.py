@@ -57,6 +57,9 @@ class H(BaseHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p in ("/", "/index.html"): return self.send(200, open(os.path.join(ROOT, "web/index.html"), "rb").read(), "text/html")
         if p == "/setup": return self.send(200, open(os.path.join(ROOT, "web/setup.html"), "rb").read(), "text/html")
+        icons = {"/favicon.svg": ("favicon.svg", "image/svg+xml"), "/favicon.png": ("favicon.png", "image/png"),
+                 "/favicon.ico": ("favicon.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png")}
+        if p in icons: return self.send(200, open(os.path.join(ROOT, "web", icons[p][0]), "rb").read(), icons[p][1])
         if p == "/api/status":
             return self.send(200, {"state": "ready", "printer": {"product": "PT-D600", "serial": "MOCK", "error": "", "label_held": False},
                 "tape": {"width_mm": LOADED["mm"], "print_dots": GEOM[LOADED["mm"]], "dpi": 180, "media": "Laminated",

@@ -19,6 +19,6 @@ cp .pio/build/app/firmware.bin "dist/tapedeck-$ver-update.bin"
 cp "dist/tapedeck-$ver.bin" "site/tapedeck-$ver.bin"
 sed -e "s/@VER@/$ver/g" web-installer/index.html > site/index.html
 sed -e "s/@VER@/$ver/g" web-installer/manifest.json > site/manifest.json
-cp docs/shots/history.png site/
+cp docs/shots/history.png web/favicon.svg web/favicon.png web/apple-touch-icon.png site/
 touch site/.nojekyll
 ls -la dist site
